@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Local Subs (Folder Scanner)</title>
+</head>
+<body>
+<div id="LocalSubsConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-checkbox">
+    <div data-role="content">
+        <div class="content-primary">
+            <form id="LocalSubsConfigForm">
+                <div class="sectionTitleContainer flex align-items-center">
+                    <h2 class="sectionTitle">Local Subs (Folder Scanner)</h2>
+                </div>
+
+                <div class="inputContainer">
+                    <label class="inputLabel inputLabelUnfocused" for="SubsFolderNames">Subtitle folder names</label>
+                    <input id="SubsFolderNames" name="SubsFolderNames" type="text" is="emby-input" />
+                    <div class="fieldDescription">Comma-separated folder names to look under (relative to the video folder). Default: <code>Subs,Sub,Subtitles</code></div>
+                </div>
+
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label class="emby-checkbox-label">
+                        <input id="FuzzyMatch" name="FuzzyMatch" type="checkbox" is="emby-checkbox" />
+                        <span>Fuzzy match episode/sub folder names</span>
+                    </label>
+                </div>
+
+                <div>
+                    <button is="emby-button" type="submit" class="raised button-submit block emby-button">
+                        <span>Save</span>
+                    </button>
+                </div>
+            </form>
+
+            <div class="verticalSection" style="margin-top:2em;">
+                <h2 class="sectionTitle">Preview / Test detection (no library scan)</h2>
+                <div class="fieldDescription">Enter a season/movie folder path on the server (or a full path to a video file). This checks the filesystem directly and shows what the plugin would match.</div>
+                <div class="inputContainer">
+                    <label class="inputLabel inputLabelUnfocused" for="PreviewPath">Folder or video path</label>
+                    <input id="PreviewPath" name="PreviewPath" type="text" is="emby-input" placeholder="/media/series/The Wire/Season 01" />
+                </div>
+                <div>
+                    <button is="emby-button" type="button" id="PreviewBtn" class="raised emby-button">
+                        <span>Preview matches</span>
+                    </button>
+                </div>
+                <pre id="PreviewResult" style="margin-top:1em; white-space:pre-wrap; background:rgba(0,0,0,0.2); padding:1em; border-radius:4px; max-height:50vh; overflow:auto;">(no preview yet)</pre>
+            </div>
+        </div>
+    </div>
+
+    <script type="text/javascript">
+        var LocalSubsConfig = {
+            pluginUniqueId: 'b7d3a6c2-5d7c-4e2a-9f3b-1a2c3d4e5f60'
+        };
+
+        document.querySelector('#LocalSubsConfigPage')
+            .addEventListener('pageshow', function () {
+                Dashboard.showLoadingMsg();
+                ApiClient.getPluginConfiguration(LocalSubsConfig.pluginUniqueId).then(function (config) {
+                    document.querySelector('#SubsFolderNames').value = config.SubsFolderNames || 'Subs,Sub,Subtitles';
+                    document.querySelector('#FuzzyMatch').checked = config.FuzzyMatch !== false;
+                    Dashboard.hideLoadingMsg();
+                });
+            });
+
+        document.querySelector('#LocalSubsConfigForm')
+            .addEventListener('submit', function (e) {
+                Dashboard.showLoadingMsg();
+                ApiClient.getPluginConfiguration(LocalSubsConfig.pluginUniqueId).then(function (config) {
+                    config.SubsFolderNames = document.querySelector('#SubsFolderNames').value;
+                    config.FuzzyMatch = document.querySelector('#FuzzyMatch').checked;
+                    ApiClient.updatePluginConfiguration(LocalSubsConfig.pluginUniqueId, config).then(function (result) {
+                        Dashboard.processPluginConfigurationUpdateResult(result);
+                    });
+                });
+                e.preventDefault();
+                return false;
+            });
+
+        document.querySelector('#PreviewBtn')
+            .addEventListener('click', function () {
+                var path = document.querySelector('#PreviewPath').value;
+                var out = document.querySelector('#PreviewResult');
+                if (!path) {
+                    out.textContent = 'Please enter a path.';
+                    return;
+                }
+                out.textContent = 'Loading...';
+                var url = ApiClient.getUrl('LocalSubs/Preview', { path: path });
+                ApiClient.ajax({ type: 'GET', url: url, dataType: 'json' }).then(function (result) {
+                    out.textContent = JSON.stringify(result, null, 2);
+                }, function (err) {
+                    out.textContent = 'Error: ' + (err && (err.status + ' ' + err.statusText) || err);
+                    if (err && err.responseText) {
+                        out.textContent += '\n' + err.responseText;
+                    }
+                });
+            });
+    </script>
+</div>
+</body>
+</html>

@@ -1,0 +1,27 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify zip checksum
+        run: |
+          expected=$(jq -r '.[0].versions[0].checksum' manifest.json)
+          actual=$(md5sum dist/Jellyfin.Plugin.LocalSubs-0.1.0.0.zip | cut -d' ' -f1)
+          echo "expected=$expected actual=$actual"
+          test "$expected" = "$actual"
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/Jellyfin.Plugin.LocalSubs-0.1.0.0.zip
