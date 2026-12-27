@@ -11,7 +11,7 @@
                 "version": "0.1.0.0",
                 "changelog": "Initial release: local Subs folder subtitle provider with preview page.",
                 "targetAbi": "12.0.0.0",
-                "sourceUrl": "https://github.com/YOUR_GITHUB_USER/jellyfin-subs/releases/download/v0.1.0.0/Jellyfin.Plugin.LocalSubs-0.1.0.0.zip",
+                "sourceUrl": "https://github.com/mvargasmoran/jellyfin-subs/releases/download/v0.1.0.0/Jellyfin.Plugin.LocalSubs-0.1.0.0.zip",
                 "checksum": "78a0b0826a055ef66dcd03bb7c8f0606",
                 "timestamp": "2026-12-27T00:00:00Z"
             }

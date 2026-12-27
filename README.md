@@ -38,7 +38,7 @@ Jellyfin.Plugin.LocalSubs/bin/Release/net10.0/Jellyfin.Plugin.LocalSubs.dll
 ## Install via GitHub plugin repository (recommended)
 
 1. Push this repo to GitHub (`jellyfin-subs`) as a public repo.
-2. Replace `YOUR_GITHUB_USER` in `manifest.json` with your GitHub username.
+2. Replace `mvargasmoran` in `manifest.json` with your GitHub username.
 3. Push the change, then create and push tag `v0.1.0.0`:
    ```bash
    git tag v0.1.0.0
@@ -47,7 +47,7 @@ Jellyfin.Plugin.LocalSubs/bin/Release/net10.0/Jellyfin.Plugin.LocalSubs.dll
    The `.github/workflows/release.yml` workflow verifies the zip MD5 checksum and publishes `dist/Jellyfin.Plugin.LocalSubs-0.1.0.0.zip` as a release asset.
 4. In Jellyfin: **Dashboard → Plugins → Repositories → +**
    - Name: `Local Subs Folder Scanner`
-   - URL: `https://raw.githubusercontent.com/YOUR_GITHUB_USER/jellyfin-subs/main/manifest.json`
+   - URL: `https://raw.githubusercontent.com/mvargasmoran/jellyfin-subs/main/manifest.json`
 5. Go to **Catalog → Subtitles**, install **Local Subs (Folder Scanner)**, and restart Jellyfin.
 
 > Need to bump the version later? Update `build.yaml`, `dist/meta.json` (version + timestamp), and `manifest.json` (version + new MD5 of the rebuilt zip), then tag `vX.Y.Z.W`.
