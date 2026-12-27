@@ -1,12 +1,12 @@
 {
     "category": "Subtitles",
-    "changelog": "Initial release: local Subs folder subtitle provider with preview page.",
-    "description": "Finds local subtitle files in release-style Subs folders next to your media, e.g. Subs/<episode filename>/2_English.srt, and includes a preview page to verify detection without scanning your library.\n",
+    "changelog": "Register ISubtitleProvider via IPluginServiceRegistrator; add one-click Sync subtitles now button that creates Jellyfin-compatible subtitle links and refreshes items without a library scan.",
+    "description": "Finds local subtitle files in release-style Subs folders next to your media, e.g. Subs/<episode filename>/2_English.srt, includes a preview page to verify detection without scanning your library, and can sync subtitles next to videos in one click.\n",
     "guid": "b7d3a6c2-5d7c-4e2a-9f3b-1a2c3d4e5f60",
     "name": "Local Subs (Folder Scanner)",
     "overview": "Load local subtitles from release-style Subs folders.",
-    "owner": "marcosvargasmoran",
+    "owner": "mvargasmoran",
     "targetAbi": "12.0.0.0",
-    "timestamp": "2026-12-27T00:00:00Z",
-    "version": "0.1.0.0"
+    "timestamp": "2026-12-27T16:30:00Z",
+    "version": "0.2.0.0"
 }

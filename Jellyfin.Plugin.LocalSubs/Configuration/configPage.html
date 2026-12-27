@@ -39,11 +39,15 @@
                     <label class="inputLabel inputLabelUnfocused" for="PreviewPath">Folder or video path</label>
                     <input id="PreviewPath" name="PreviewPath" type="text" is="emby-input" placeholder="/media/series/The Wire/Season 01" />
                 </div>
-                <div>
+                <div style="display:flex; gap:1em; flex-wrap:wrap;">
                     <button is="emby-button" type="button" id="PreviewBtn" class="raised emby-button">
                         <span>Preview matches</span>
                     </button>
+                    <button is="emby-button" type="button" id="SyncBtn" class="raised button-submit emby-button">
+                        <span>Sync subtitles now</span>
+                    </button>
                 </div>
+                <div class="fieldDescription" style="margin-top:0.5em;">"Sync subtitles now" links properly named .srt files next to the videos (hardlinks, no extra disk space) and refreshes those items so Jellyfin shows the subtitle tracks immediately — no library scan required.</div>
                 <pre id="PreviewResult" style="margin-top:1em; white-space:pre-wrap; background:rgba(0,0,0,0.2); padding:1em; border-radius:4px; max-height:50vh; overflow:auto;">(no preview yet)</pre>
             </div>
         </div>
@@ -89,6 +93,31 @@
                 out.textContent = 'Loading...';
                 var url = ApiClient.getUrl('LocalSubs/Preview', { path: path });
                 ApiClient.ajax({ type: 'GET', url: url, dataType: 'json' }).then(function (result) {
+                    out.textContent = JSON.stringify(result, null, 2);
+                }, function (err) {
+                    out.textContent = 'Error: ' + (err && (err.status + ' ' + err.statusText) || err);
+                    if (err && err.responseText) {
+                        out.textContent += '\n' + err.responseText;
+                    }
+                });
+            });
+
+        document.querySelector('#SyncBtn')
+            .addEventListener('click', function () {
+                var path = document.querySelector('#PreviewPath').value;
+                var out = document.querySelector('#PreviewResult');
+                if (!path) {
+                    out.textContent = 'Please enter a path.';
+                    return;
+                }
+                out.textContent = 'Syncing...';
+                ApiClient.ajax({
+                    type: 'POST',
+                    url: ApiClient.getUrl('LocalSubs/Sync'),
+                    contentType: 'application/json',
+                    data: JSON.stringify({ path: path }),
+                    dataType: 'json'
+                }).then(function (result) {
                     out.textContent = JSON.stringify(result, null, 2);
                 }, function (err) {
                     out.textContent = 'Error: ' + (err && (err.status + ' ' + err.statusText) || err);

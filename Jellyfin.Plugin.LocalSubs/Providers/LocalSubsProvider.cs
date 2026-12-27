@@ -214,6 +214,68 @@ public class LocalSubsProvider : ISubtitleProvider
         return a.Length > 8 && b.Length > 8 && (a.Contains(b, StringComparison.Ordinal) || b.Contains(a, StringComparison.Ordinal));
     }
 
+    public static bool IsSubtitleFile(string path) => SubtitleExtensions.Contains(Path.GetExtension(path));
+
+    public static bool IsVideoFile(string path)
+    {
+        var ext = Path.GetExtension(path);
+        return ext.Equals(".mp4", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".mkv", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".avi", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".m4v", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".mov", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static List<string> FindMatchesForMedia(string subsRoot, string mediaName, bool fuzzy)
+    {
+        var matches = new List<string>();
+        var exactDir = Path.Combine(subsRoot, mediaName);
+        var dirsToCheck = new List<string>();
+        if (Directory.Exists(exactDir)) dirsToCheck.Add(exactDir);
+        dirsToCheck.Add(subsRoot);
+        if (fuzzy)
+        {
+            try
+            {
+                foreach (var d in Directory.EnumerateDirectories(subsRoot))
+                {
+                    var dn = Path.GetFileName(d);
+                    if (!string.IsNullOrWhiteSpace(dn) && NamesMatch(mediaName, dn) && !dirsToCheck.Contains(d, StringComparer.OrdinalIgnoreCase))
+                    {
+                        dirsToCheck.Add(d);
+                    }
+                }
+            }
+            catch
+            {
+                // ignore inaccessible directories
+            }
+        }
+
+        foreach (var dir in dirsToCheck.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (!Directory.Exists(dir)) continue;
+            IEnumerable<string> files;
+            try { files = Directory.EnumerateFiles(dir, "*.*", SearchOption.TopDirectoryOnly); }
+            catch { continue; }
+            foreach (var file in files)
+            {
+                if (!IsSubtitleFile(file)) continue;
+                if (string.Equals(dir, subsRoot, StringComparison.OrdinalIgnoreCase))
+                {
+                    var fn = Path.GetFileNameWithoutExtension(file);
+                    if (!fn.StartsWith(mediaName, StringComparison.OrdinalIgnoreCase) && !(fuzzy && NamesMatch(mediaName, fn)))
+                    {
+                        continue;
+                    }
+                }
+                matches.Add(file);
+            }
+        }
+
+        return matches.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
     private static string MakeDisplayName(string subsRoot, string file)
     {
         var relative = Path.GetRelativePath(subsRoot, file);
@@ -247,6 +309,11 @@ public class LocalSubsProvider : ISubtitleProvider
 
     private static string? DetectLanguage(string file, SubtitleSearchRequest request)
     {
+        return DetectLanguageFromFile(file) ?? request.Language;
+    }
+
+    public static string? DetectLanguageFromFile(string file)
+    {
         var name = Path.GetFileNameWithoutExtension(file);
 
         // patterns like 2_English, 3_English, English, eng, en
@@ -264,8 +331,7 @@ public class LocalSubsProvider : ISubtitleProvider
             if (m2.Success) return m2.Groups["lang"].Value;
         }
 
-        // fallback to request language (useful when file is just "2_English" variants; but if unknown, better return request)
-        return request.Language;
+        return null;
     }
 
     private static string NormalizeLangToken(string value)
@@ -304,7 +370,7 @@ public class LocalSubsProvider : ISubtitleProvider
         };
     }
 
-    private static string? NormalizeToThreeLetter(string? value)
+    public static string? NormalizeToThreeLetter(string? value)
     {
         if (string.IsNullOrWhiteSpace(value)) return null;
         var v = NormalizeLangToken(value);

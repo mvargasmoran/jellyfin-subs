@@ -1,6 +1,6 @@
 # Jellyfin Local Subs (Folder Scanner)
 
-Small Jellyfin 12.x plugin that exposes subtitles stored in release-style local folders, like:
+Small Jellyfin 12.x plugin that makes subtitles stored in release-style local folders visible to Jellyfin:
 
 ```text
 The.Wire.S01.1080p.BluRay.x265-RARBG/
@@ -11,14 +11,18 @@ The.Wire.S01.1080p.BluRay.x265-RARBG/
       3_English.srt
 ```
 
-Jellyfin's built-in external subtitle scanner does **not** look inside `Subs/` subfolders. This plugin registers as a subtitle provider (`ISubtitleProvider`) and returns matching local `.srt`/`.ass`/etc. files when Jellyfin searches for subtitles.
+Jellyfin's built-in external subtitle scanner does **not** look inside `Subs/` subfolders. This plugin does two things:
+
+1. Registers an `ISubtitleProvider` (so it appears under **Subtitle downloaders** in library settings and in subtitle search).
+2. Adds a one-click **Sync subtitles now** button that creates Jellyfin-compatible `.eng.srt` hardlinks next to each video and refreshes those items — no library scan needed, no extra disk space used.
 
 ## Features
 
-- Jellyfin **12.x / .NET 10** plugin (targets `Jellyfin.Controller` 12.4.0).
+- Jellyfin **12.x / .NET 10** plugin (built against `Jellyfin.Controller` 12.4.0, `targetAbi: 12.0.0.0`).
 - Scans `Subs/` (configurable) next to the media file.
-- Matches the common layout: `Subs/<video filename (no ext)>/<n>_<Language>.srt`.
-- **Preview/test endpoint + config page** to verify detection for a folder *without running a library scan*.
+- Matches `Subs/<video filename (no ext)>/<n>_<Language>.srt`.
+- **Preview matches** to verify detection for a folder *without running a library scan*.
+- **Sync subtitles now** to attach subs immediately (hardlinks with copy fallback + per-item metadata refresh).
 - No external services, no downloads.
 
 ## Build
@@ -26,6 +30,7 @@ Jellyfin's built-in external subtitle scanner does **not** look inside `Subs/` s
 Requires .NET 10 SDK.
 
 ```bash
+cd Jellyfin.Plugin.LocalSubs
 dotnet build -c Release
 ```
 
@@ -37,48 +42,45 @@ Jellyfin.Plugin.LocalSubs/bin/Release/net10.0/Jellyfin.Plugin.LocalSubs.dll
 
 ## Install via GitHub plugin repository (recommended)
 
-1. Push this repo to GitHub (`jellyfin-subs`) as a public repo.
-2. Replace `mvargasmoran` in `manifest.json` with your GitHub username.
-3. Push the change, then create and push tag `v0.1.0.0`:
-   ```bash
-   git tag v0.1.0.0
-   git push origin v0.1.0.0
-   ```
-   The `.github/workflows/release.yml` workflow verifies the zip MD5 checksum and publishes `dist/Jellyfin.Plugin.LocalSubs-0.1.0.0.zip` as a release asset.
-4. In Jellyfin: **Dashboard → Plugins → Repositories → +**
+1. In Jellyfin: **Dashboard → Plugins → Repositories → +**
    - Name: `Local Subs Folder Scanner`
    - URL: `https://raw.githubusercontent.com/mvargasmoran/jellyfin-subs/main/manifest.json`
-5. Go to **Catalog → Subtitles**, install **Local Subs (Folder Scanner)**, and restart Jellyfin.
+2. Go to **Plugins → Catalog → Subtitles**, install **Local Subs (Folder Scanner)**, and restart Jellyfin.
+3. Open **Plugins → Local Subs (Folder Scanner) → Settings**.
 
-> Need to bump the version later? Update `build.yaml`, `dist/meta.json` (version + timestamp), and `manifest.json` (version + new MD5 of the rebuilt zip), then tag `vX.Y.Z.W`.
+> To release a new version: update `version` in `build.yaml` and `Jellyfin.Plugin.LocalSubs.csproj`, rebuild, repackage `dist/meta.json` + DLL into `dist/Jellyfin.Plugin.LocalSubs-<version>.zip`, update `manifest.json` (new version, URL, MD5), update the zip filename in `.github/workflows/release.yml`, then tag `v<version>` and push.
 
 ## Install (manual)
 
-1. Build the DLL (or unzip `dist/Jellyfin.Plugin.LocalSubs-0.1.0.0.zip`).
+1. Build the DLL (or unzip `dist/Jellyfin.Plugin.LocalSubs-0.2.0.0.zip`).
 2. Create a folder on your Jellyfin server:
    - Linux: `/var/lib/jellyfin/plugins/Local Subs Folder Scanner/`
    - Docker: `/config/plugins/Local Subs Folder Scanner/` (or your mapped config)
    - macOS: `~/.local/share/jellyfin/plugins/Local Subs Folder Scanner/`
 3. Copy `Jellyfin.Plugin.LocalSubs.dll` into that folder.
 4. Restart Jellyfin.
-5. Confirm it appears in **Dashboard → Plugins**.
 
 > Note: only the plugin DLL is needed (Jellyfin assemblies are provided by the server).
 
 ## Use
 
-1. Open **Dashboard → Plugins → Local Subs (Folder Scanner)**.
+1. Open **Dashboard → Plugins → Local Subs (Folder Scanner) → Settings**.
 2. Set subtitle folder names if needed (default: `Subs,Sub,Subtitles`).
-3. Use **Preview matches** and paste a real server path (example: `/Volumes/bigboy2tb/series/The Wire/The.Wire.S01.1080p.BluRay.x265-RARBG`) to confirm detection.
-4. In Jellyfin, use subtitle search for an episode/movie (or automatic subtitle provider selection, depending on your setup). The provider name is **Local Subs (Folder Scanner)**.
+3. Paste a season/movie folder path (example: `/Volumes/bigboy2tb/series/The Wire/The.Wire.S01.1080p.BluRay.x265-RARBG`) and click **Preview matches** to confirm detection.
+4. Click **Sync subtitles now**. This creates hardlinks like `The.Wire.S01E01...eng.srt` next to each video and refreshes those episodes in Jellyfin. Open an episode — the English subtitle track is now available immediately.
+5. Alternatively, the plugin is also listed as **Local Subs (Folder Scanner)** under subtitle search / library **Subtitle downloaders** (e.g. for the **Download missing subtitles** task).
 
 ## Notes / limitations
 
-- This is intentionally minimal. It supports the RARBG-style layout you showed and basic same-folder variants.
-- Language detection is heuristic (e.g. `2_English.srt` -> English). Unknown names are still shown.
-- The preview endpoint is admin-only (`RequiresElevation`).
-- Tested layout target: `Subs/<exact media basename>/<number>_<Language>.srt`.
+- Focused on the RARBG-style layout (`Subs/<exact media basename>/<number>_<Language>.srt`) plus basic same-folder variants.
+- Language detection is heuristic (`2_English.srt` -> `eng`); unknown names default to `eng`.
+- When multiple files map to the same language for one episode, the first (lowest number) is chosen; others are reported as skipped.
+- The preview and sync endpoints are admin-only (`RequiresElevation`).
+- Hardlinks require the source and target to be on the same filesystem; otherwise the plugin falls back to copying the file.
 
-## Dev quick check
+## API
 
-The key logic is in `Jellyfin.Plugin.LocalSubs/Providers/LocalSubsProvider.cs`. The preview API is `GET /LocalSubs/Preview?path=...` (admin auth).
+- `GET /LocalSubs/Preview?path=...` — inspect detected videos, subtitle folders, and matches.
+- `POST /LocalSubs/Sync` with `{ "path": "..." }` — create subtitle links and refresh items.
+
+Key logic: `Jellyfin.Plugin.LocalSubs/Providers/LocalSubsProvider.cs` and `Jellyfin.Plugin.LocalSubs/Api/LocalSubsController.cs`.

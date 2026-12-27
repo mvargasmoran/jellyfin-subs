@@ -1,6 +1,8 @@
 using System.Net.Mime;
+using System.Runtime.InteropServices;
 using Jellyfin.Plugin.LocalSubs.Providers;
 using MediaBrowser.Common.Api;
+using MediaBrowser.Controller.Library;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -12,6 +14,13 @@ namespace Jellyfin.Plugin.LocalSubs.Api;
 [Authorize(Policy = Policies.RequiresElevation)]
 public class LocalSubsController : ControllerBase
 {
+    private readonly ILibraryManager _libraryManager;
+
+    public LocalSubsController(ILibraryManager libraryManager)
+    {
+        _libraryManager = libraryManager;
+    }
+
     [HttpGet("Preview")]
     public ActionResult<PreviewResponse> Preview([FromQuery] string path)
     {
@@ -20,37 +29,25 @@ public class LocalSubsController : ControllerBase
             return BadRequest("Missing path");
         }
 
-        var fullPath = Path.GetFullPath(path);
-        if (!Directory.Exists(fullPath) && !System.IO.File.Exists(fullPath))
+        var dir = ResolveDirectory(path, out var error);
+        if (dir is null)
         {
-            return NotFound(new PreviewResponse
-            {
-                Path = fullPath,
-                Exists = false,
-                Message = "Path does not exist"
-            });
-        }
-
-        // if file path given, use its directory
-        var dir = Directory.Exists(fullPath) ? fullPath : (Path.GetDirectoryName(fullPath) ?? fullPath);
-        if (!Directory.Exists(dir))
-        {
-            return NotFound(new PreviewResponse { Path = fullPath, Exists = false, Message = "Directory not found" });
+            return NotFound(new PreviewResponse { Path = path, Exists = false, Message = error });
         }
 
         var cfg = Plugin.Instance?.Configuration;
-        var folderNames = LocalSubsProvider.ParseFolderNames(cfg?.SubsFolderNames);
+        var folderNames = LocalSubsProvider.ParseFolderNames(cfg?.SubsFolderNames).ToList();
         var response = new PreviewResponse
         {
-            Path = fullPath,
+            Path = path,
             Directory = dir,
             Exists = true,
-            ConfiguredSubsFolderNames = folderNames.ToList()
+            ConfiguredSubsFolderNames = folderNames
         };
 
-        var mediaFiles = Directory.EnumerateFiles(dir)
-            .Where(f => IsVideoFile(f))
-            .OrderBy(f => f)
+        var mediaFiles = SafeEnumerateFiles(dir)
+            .Where(LocalSubsProvider.IsVideoFile)
+            .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
         response.MediaFiles = mediaFiles.Select(Path.GetFileName).Where(x => x != null).Cast<string>().ToList();
@@ -69,23 +66,23 @@ public class LocalSubsController : ControllerBase
             {
                 try
                 {
-                    folderInfo.SubtitleFiles = Directory.EnumerateFiles(subsRoot, "*.*", SearchOption.AllDirectories)
-                        .Where(f => IsSubtitleFile(f))
+                    folderInfo.SubtitleFiles = SafeEnumerateFiles(subsRoot, SearchOption.AllDirectories)
+                        .Where(LocalSubsProvider.IsSubtitleFile)
                         .Select(f => Path.GetRelativePath(subsRoot, f).Replace(Path.DirectorySeparatorChar, '/'))
-                        .OrderBy(x => x)
+                        .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
                         .Take(500)
                         .ToList();
 
                     foreach (var media in mediaFiles)
                     {
                         var mediaName = Path.GetFileNameWithoutExtension(media);
-                        var matches = FindMatchesForMedia(subsRoot, mediaName, cfg?.FuzzyMatch ?? true);
+                        var matches = LocalSubsProvider.FindMatchesForMedia(subsRoot, mediaName, cfg?.FuzzyMatch ?? true);
                         if (matches.Count > 0)
                         {
                             folderInfo.Matches.Add(new MediaMatchInfo
                             {
                                 MediaFile = Path.GetFileName(media) ?? media,
-                                MatchedSubtitleFiles = matches
+                                MatchedSubtitleFiles = matches.Select(m => Path.GetRelativePath(subsRoot, m).Replace(Path.DirectorySeparatorChar, '/')).ToList()
                             });
                         }
                     }
@@ -100,79 +97,169 @@ public class LocalSubsController : ControllerBase
         }
 
         response.Message = response.SubsFolders.Any(s => s.Exists)
-            ? "Found subtitle folder(s). Review matches below."
+            ? "Found subtitle folder(s). Review matches below, then use Sync or the subtitle search provider."
             : "No configured subtitle folders found in this directory.";
 
         return Ok(response);
     }
 
-    private static List<string> FindMatchesForMedia(string subsRoot, string mediaName, bool fuzzy)
+    /// <summary>
+    /// Places Jellyfin-compatible subtitle files next to each video in the given directory,
+    /// using hardlinks (or copies) so Jellyfin detects them as normal external subtitle tracks.
+    /// Also refreshes metadata for affected library items so no library scan is needed.
+    /// </summary>
+    [HttpPost("Sync")]
+    public ActionResult<SyncResponse> Sync([FromBody] SyncRequest body)
     {
-        var matches = new List<string>();
-        var exactDir = Path.Combine(subsRoot, mediaName);
-        var dirsToCheck = new List<string>();
-        if (Directory.Exists(exactDir)) dirsToCheck.Add(exactDir);
-        dirsToCheck.Add(subsRoot);
-        if (fuzzy)
+        if (body is null || string.IsNullOrWhiteSpace(body.Path))
         {
-            try
-            {
-                foreach (var d in Directory.EnumerateDirectories(subsRoot))
-                {
-                    var dn = Path.GetFileName(d);
-                    if (!string.IsNullOrWhiteSpace(dn) && LocalSubsProvider.NamesMatch(mediaName, dn) && !dirsToCheck.Contains(d, StringComparer.OrdinalIgnoreCase))
-                    {
-                        dirsToCheck.Add(d);
-                    }
-                }
-            }
-            catch { }
+            return BadRequest("Missing path");
         }
 
-        foreach (var dir in dirsToCheck.Distinct(StringComparer.OrdinalIgnoreCase))
+        var dir = ResolveDirectory(body.Path, out var error);
+        if (dir is null)
         {
-            if (!Directory.Exists(dir)) continue;
-            IEnumerable<string> files;
-            try { files = Directory.EnumerateFiles(dir, "*.*", SearchOption.TopDirectoryOnly); }
-            catch { continue; }
-            foreach (var file in files)
+            return NotFound(new SyncResponse { Message = error });
+        }
+
+        var cfg = Plugin.Instance?.Configuration;
+        var folderNames = LocalSubsProvider.ParseFolderNames(cfg?.SubsFolderNames);
+        var fuzzy = cfg?.FuzzyMatch ?? true;
+        var response = new SyncResponse();
+
+        var mediaFiles = SafeEnumerateFiles(dir)
+            .Where(LocalSubsProvider.IsVideoFile)
+            .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        foreach (var media in mediaFiles)
+        {
+            var mediaName = Path.GetFileNameWithoutExtension(media);
+            var seenLang = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var folderName in folderNames)
             {
-                if (!IsSubtitleFile(file)) continue;
-                if (string.Equals(dir, subsRoot, StringComparison.OrdinalIgnoreCase))
+                var subsRoot = Path.Combine(dir, folderName);
+                if (!Directory.Exists(subsRoot)) continue;
+
+                foreach (var match in LocalSubsProvider.FindMatchesForMedia(subsRoot, mediaName, fuzzy))
                 {
-                    var fn = Path.GetFileNameWithoutExtension(file);
-                    if (!fn.StartsWith(mediaName, StringComparison.OrdinalIgnoreCase) && !(fuzzy && LocalSubsProvider.NamesMatch(mediaName, fn)))
+                    var lang = LocalSubsProvider.DetectLanguageFromFile(match);
+                    var lang3 = LocalSubsProvider.NormalizeToThreeLetter(lang) ?? "eng";
+                    if (!seenLang.Add(lang3))
                     {
+                        response.Skipped.Add(Path.GetRelativePath(dir, match).Replace(Path.DirectorySeparatorChar, '/') + " (another file for " + lang3 + " already chosen)");
                         continue;
                     }
+
+                    var ext = Path.GetExtension(match);
+                    var target = Path.Combine(dir, mediaName + "." + lang3 + ext);
+                    if (System.IO.File.Exists(target))
+                    {
+                        response.Skipped.Add(Path.GetFileName(target) + " (already exists)");
+                        continue;
+                    }
+
+                    try
+                    {
+                        if (!TryCreateHardLink(match, target))
+                        {
+                            System.IO.File.Copy(match, target);
+                        }
+
+                        response.Created.Add(Path.GetFileName(target) + " <- " + Path.GetRelativePath(dir, match).Replace(Path.DirectorySeparatorChar, '/'));
+
+                        // Refresh the item in Jellyfin so the new external subtitle track appears immediately.
+                        try
+                        {
+                            var item = _libraryManager.FindByPath(media, false);
+                            if (item is not null)
+                            {
+                                item.RefreshMetadata(CancellationToken.None).GetAwaiter().GetResult();
+                                response.Refreshed.Add(Path.GetFileName(media));
+                            }
+                            else
+                            {
+                                response.NotInLibrary.Add(Path.GetFileName(media));
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            response.Errors.Add("Refresh failed for " + Path.GetFileName(media) + ": " + ex.Message);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        response.Errors.Add(Path.GetFileName(target) + ": " + ex.Message);
+                    }
                 }
-                matches.Add(Path.GetRelativePath(subsRoot, file).Replace(Path.DirectorySeparatorChar, '/'));
             }
         }
 
-        return matches.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x).ToList();
+        response.Message = response.Created.Count == 0
+            ? "No new subtitle links were created (already synced or no matches)."
+            : $"Created {response.Created.Count} subtitle link(s), refreshed {response.Refreshed.Count} item(s).";
+        return Ok(response);
     }
 
-    private static bool IsVideoFile(string path)
+    private static string? ResolveDirectory(string path, out string? error)
     {
-        var ext = Path.GetExtension(path);
-        return ext.Equals(".mp4", StringComparison.OrdinalIgnoreCase)
-            || ext.Equals(".mkv", StringComparison.OrdinalIgnoreCase)
-            || ext.Equals(".avi", StringComparison.OrdinalIgnoreCase)
-            || ext.Equals(".m4v", StringComparison.OrdinalIgnoreCase)
-            || ext.Equals(".mov", StringComparison.OrdinalIgnoreCase);
+        error = null;
+        try
+        {
+            var fullPath = Path.GetFullPath(path);
+            if (Directory.Exists(fullPath)) return fullPath;
+            if (System.IO.File.Exists(fullPath)) return Path.GetDirectoryName(fullPath);
+            error = "Path does not exist: " + fullPath;
+            return null;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return null;
+        }
     }
 
-    private static bool IsSubtitleFile(string path)
+    private static IEnumerable<string> SafeEnumerateFiles(string dir, SearchOption searchOption = SearchOption.TopDirectoryOnly)
     {
-        var ext = Path.GetExtension(path);
-        return ext.Equals(".srt", StringComparison.OrdinalIgnoreCase)
-            || ext.Equals(".ass", StringComparison.OrdinalIgnoreCase)
-            || ext.Equals(".ssa", StringComparison.OrdinalIgnoreCase)
-            || ext.Equals(".vtt", StringComparison.OrdinalIgnoreCase)
-            || ext.Equals(".sub", StringComparison.OrdinalIgnoreCase)
-            || ext.Equals(".smi", StringComparison.OrdinalIgnoreCase);
+        try { return System.IO.Directory.EnumerateFiles(dir, "*.*", searchOption).ToList(); }
+        catch { return Enumerable.Empty<string>(); }
     }
+
+    private static bool TryCreateHardLink(string source, string target)
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
+        {
+            return false;
+        }
+
+        try
+        {
+            return link(source, target) == 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    [DllImport("libc", SetLastError = true, CharSet = CharSet.Ansi)]
+    private static extern int link(string existingPath, string newPath);
+}
+
+public class SyncRequest
+{
+    public string Path { get; set; } = string.Empty;
+}
+
+public class SyncResponse
+{
+    public string? Message { get; set; }
+    public List<string> Created { get; set; } = new();
+    public List<string> Skipped { get; set; } = new();
+    public List<string> Refreshed { get; set; } = new();
+    public List<string> NotInLibrary { get; set; } = new();
+    public List<string> Errors { get; set; } = new();
 }
 
 public class PreviewResponse
